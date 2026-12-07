@@ -51,11 +51,12 @@ Implemented and verified in Phase 2:
 
 ### First live 200-run result
 
-The first live experiment ran all 50 questions under A/B/C/D for **200 model calls**. After a
+The first live experiment ran all 50 questions under A/B/C/D for **200 model calls** using
+`gpt-6-luna` (the operator-confirmed `OPENAI_MODEL` value). After a
 scorer correction described below, the same saved model outputs were re-executed and re-scored
 offline.
 
-| Config | Accuracy | Answerable | Unsupported | Semantic | Median ms |
+| Config | Accuracy | Answerable | Unsupported | Semantic | Median model + re-execution ms |
 |---|---:|---:|---:|---:|---:|
 | A | 74.0% | 69.0% | 100.0% | 0.0% | 2931.6 |
 | B | 96.0% | 95.2% | 100.0% | 100.0% | 3227.7 |
@@ -69,6 +70,33 @@ not establish that validation is harmful; the validator is intentionally non-rep
 SQL structure/schema rather than business meaning.
 
 All four configurations correctly abstained on all eight unsupported questions.
+
+### Paired analysis (December 7)
+
+The original corrected results are preserved in [a question-level correctness matrix](results/primary_correctness.csv)
+with [provenance](results/README.md). The analysis pairs the same 50 questions across configurations
+and applies two-sided exact McNemar tests with Holm adjustment over four contrasts.
+
+| Contrast | Gains | Losses | Change (pp) | Exact p | Holm p |
+|---|---:|---:|---:|---:|---:|
+| A → B: semantics without validator | 13 | 2 | +22 | 0.0074 | 0.0295 |
+| C → D: semantics with validator | 11 | 2 | +18 | 0.0225 | 0.0674 |
+| A → C: validator without semantics | 1 | 1 | 0 | 1.0000 | 1.0000 |
+| B → D: validator with semantics | 0 | 2 | -4 | 0.5000 | 1.0000 |
+
+All four configurations answered 29/31 non-semantic answerable questions correctly.
+On the 11 convention-dependent questions, A/B/C/D answered 0/11, 11/11, 0/11 and 9/11,
+respectively. Only A→B meets a 0.05 threshold after the four-comparison adjustment.
+The results are exploratory on a designed benchmark, not proof of generalization or
+repeat-run stability. See [paired analysis and limitations](docs/final_analysis.md).
+
+### Final engineering update (December 7)
+
+The evaluation runner now supports isolated resumable sessions, atomic per-record checkpoints,
+explicit run metadata and input fingerprints, safe provider-error reporting, and a one-command
+reproduction workflow. Failed requests stop the session; restarting the same run directory
+reuses completed records. No automatic LLM retry, SQL repair, or prompt change was introduced.
+A fresh run must use a separate output directory; the original November artifacts are preserved.
 
 ### Scoring correction
 
@@ -105,24 +133,47 @@ Use Python 3.11+ from the repository root. Development was tested with Python 3.
 Direct dependency versions are pinned in `pyproject.toml`; `requirements.lock` records all installed
 runtime/test dependency versions. No API credentials are required for data work, rescoring, or tests.
 
+### Reproduce the historical statistical results (no API credentials or dataset download)
+
 ```sh
 git clone https://github.com/rajayadidiah/semantic-layer-nl-analytics.git
 cd semantic-layer-nl-analytics
 make install
-make download-data
-make inspect-data
-make build-db
-make verify-benchmark
-make test
-make lint
-# After setting OPENAI_API_KEY and OPENAI_MODEL:
-make smoke-llm
-make run-experiment
-make summarize-experiment
-# Re-score the saved outputs without another API call:
-make rescore-experiment
-make summarize-rescored
+make analyze-primary
 ```
+
+If you have the original corrected JSONL locally, verify the same comparisons directly:
+
+```sh
+.venv/bin/python -m semantic_analytics.evaluation.paired \
+  --input data/processed/experiment_results_rescored.jsonl
+```
+
+### Run a new end-to-end experiment
+
+Use macOS or Linux with Python 3.11 or later and GNU Make. Set your own API key securely
+in the shell and set `OPENAI_MODEL` to the chosen model identifier before running:
+
+```sh
+export OPENAI_MODEL=gpt-6-luna
+make reproduce PYTHON_BOOTSTRAP=python3.12 RUN_DIR=data/processed/runs/replication
+```
+
+This installs the pinned environment, retrieves/verifies the frozen sources, builds the
+database, verifies the gold benchmark, runs lint/tests, performs the 200 live model requests,
+and produces aggregate and paired reports. It requires network access, an accessible model,
+API credits, and local disk space; it is not a deterministic reproduction of historical
+model outputs.
+
+For individual stages, use `make prepare-data`, `make smoke-llm` (a separate five-question
+session), `make run-experiment RUN_DIR=...`, `make summarize-run RUN_DIR=...`, and
+`make analyze-run RUN_DIR=...`. To resume an interrupted experiment, run the same command
+with the same run directory, inputs, environment, and model. A completed session is reused
+without generating more observations. The session rejects changed model/input/code fingerprints.
+It retains completed records, but a request interrupted before its checkpoint may be submitted
+again on an explicit resume. No requests are automatically retried.
+The old `make rescore-experiment`, `make summarize-rescored`, and `make summarize-experiment`
+targets still address the historical November artifacts.
 
 `make install` installs the version lock and the editable package. All commands use relative paths.
 Data retrieval requires HTTPS access to `www.nyc.gov` and `d37ci6vzurychx.cloudfront.net`; allow
@@ -144,7 +195,13 @@ Outputs:
 - `data/processed/experiment_results.jsonl`: saved live model outputs and original scoring.
 - `data/processed/experiment_results_rescored.jsonl`: same saved model outputs after offline
   re-execution and corrected scoring.
-- `data/processed/experiment_summary_rescored.json`: corrected aggregate metrics.
+- `data/processed/experiment_summary_rescored.json`: corrected historical aggregate metrics.
+- `results/primary_correctness.csv`: tracked compact historical correctness matrix.
+- `data/processed/primary_analysis.json` and `primary_analysis.md`: generated paired statistics.
+- `RUN_DIR/metadata.json`: model ID, creation time, request settings, dependency versions,
+  and input/code fingerprints (never the API key).
+- `RUN_DIR/checkpoint.jsonl`: atomic saved observations; `results.jsonl` is published only
+  after the complete requested run; `summary.json`, `summary.md`, and paired reports follow.
 
 The build verifies frozen source checksums, required columns, and unique lookup IDs. Rebuilding
 replaces analytical tables transactionally; it preserves all source trip rows with provenance.
@@ -177,6 +234,8 @@ validator pass. `evaluation.execution` provides the shared runtime read-only saf
 `evaluation.experiment` runs the complete A/B/C/D benchmark,
 `evaluation.rescore` re-scores saved outputs without an LLM call, and
 `evaluation.report` aggregates configuration-level metrics and failure categories.
+`evaluation.session` orchestrates checkpointed live runs; `evaluation.paired` computes
+question-paired contrasts and subgroup statistics without an API call.
 
 Export `OPENAI_API_KEY` and `OPENAI_MODEL` securely in the shell for live model runs.
 There is **no default model** and no automatic `.env` loading. `.env.example` contains names only.
@@ -199,7 +258,9 @@ make lint
 ```
 
 CI installs pinned dependencies and runs Ruff plus non-integration pytest checks on Python 3.11;
-the current suite reports **55 passing tests** and 1 integration test deselected in ordinary CI.
+the November suite reported **55 passing tests** and 1 integration test deselected in ordinary CI.
+The December suite adds regression coverage for checkpointing, safe provider failures,
+metadata mismatches, exact statistical calculations, and incomplete/duplicate evidence.
 Tests cover ingestion integrity, canonical transformation, quality counts, semantic definitions,
 the 50-question benchmark, result normalization, alias/column-order tolerance, numeric tolerance,
 read-only execution, offline rescoring, A/B/C/D routing, validator separation, abstention,
