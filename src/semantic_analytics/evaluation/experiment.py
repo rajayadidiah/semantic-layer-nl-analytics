@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 
@@ -147,7 +148,30 @@ def run_experiment(
     provider: Provider,
     *,
     configurations: tuple[str, ...] = ("A", "B", "C", "D"),
+    completed: list[ExperimentRecord] | None = None,
+    on_record: Callable[[ExperimentRecord], None] | None = None,
 ) -> list[ExperimentRecord]:
+    if not questions or not configurations:
+        raise ValueError("Experiment needs at least one question and configuration")
+    if len(set(configurations)) != len(configurations) or not set(configurations) <= set("ABCD"):
+        raise ValueError("Configurations must be unique members of A/B/C/D")
+    expected = {(q.id, c) for q in questions for c in configurations}
+    saved = {(r.question_id, r.configuration): r for r in completed or []}
+    if len(saved) != len(completed or []) or not saved.keys() <= expected:
+        raise ValueError("Invalid or duplicate checkpoint records")
+    for question in questions:
+        for configuration in configurations:
+            record = saved.get((question.id, configuration))
+            if record is not None and (
+                record.family != question.family
+                or record.answerable != question.answerable
+                or record.requires_semantics != question.requires_semantics
+                or record.semantics_enabled != (configuration in {"B", "D"})
+                or record.validator_enabled != (configuration in {"C", "D"})
+            ):
+                raise ValueError(f"Checkpoint metadata mismatch for {question.id}/{configuration}")
+    if saved.keys() == expected:
+        return [saved[q.id, c] for q in questions for c in configurations]
     schema = database_schema(con)
     gold_cache: dict[str, ExecutionResult] = {}
     for question in questions:
@@ -162,16 +186,26 @@ def run_experiment(
     records = []
     for question in questions:
         for configuration in configurations:
-            records.append(
-                run_one(
-                    configuration,
-                    question,
-                    con,
-                    provider,
-                    gold=gold_cache.get(question.id),
-                    schema=schema,
-                )
-            )
+            key = (question.id, configuration)
+            record = saved.get(key)
+            if record is None:
+                try:
+                    record = run_one(
+                        configuration,
+                        question,
+                        con,
+                        provider,
+                        gold=gold_cache.get(question.id),
+                        schema=schema,
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"{question.id}/{configuration} failed ({type(exc).__name__}); "
+                        "completed checkpoint records are preserved if enabled"
+                    ) from exc
+                if on_record is not None:
+                    on_record(record)
+            records.append(record)
     return records
 
 
@@ -214,6 +248,8 @@ def main() -> None:
             raise SystemExit("--limit must be positive")
         questions = questions[: args.limit]
 
+    if args.output.exists():
+        raise SystemExit("Output already exists; choose a new --output or use checkpointed session")
     provider = OpenAIProvider()
     with duckdb.connect(str(args.database), read_only=True) as con:
         con.execute("SET threads=2")
