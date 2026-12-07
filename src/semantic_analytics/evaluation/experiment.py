@@ -15,7 +15,7 @@ from semantic_analytics.evaluation.benchmark import Question, load_questions
 from semantic_analytics.evaluation.execution import ExecutionResult, execute_read_only
 from semantic_analytics.evaluation.run import run_question
 from semantic_analytics.evaluation.scoring import compare_result_sets
-from semantic_analytics.llm.baseline import OpenAIProvider, Provider
+from semantic_analytics.llm.baseline import OpenAIProvider, Provider, ProviderError
 from semantic_analytics.validation.sql import database_schema
 
 
@@ -199,8 +199,9 @@ def run_experiment(
                         schema=schema,
                     )
                 except Exception as exc:
+                    detail = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
                     raise RuntimeError(
-                        f"{question.id}/{configuration} failed ({type(exc).__name__}); "
+                        f"{question.id}/{configuration} failed ({detail}); "
                         "completed checkpoint records are preserved if enabled"
                     ) from exc
                 if on_record is not None:
