@@ -70,7 +70,7 @@ def exact_mcnemar(gains: int, losses: int) -> float:
 
 
 def holm_adjust(p_values: list[float]) -> list[float]:
-    """Holm step-down correction over the four planned pairwise contrasts."""
+    """Holm step-down correction over the four reported pairwise contrasts."""
     adjusted = [0.0] * len(p_values)
     previous = 0.0
     for rank, index in enumerate(sorted(range(len(p_values)), key=p_values.__getitem__)):
@@ -96,7 +96,9 @@ def analyze(matrix: Matrix, questions: list[Question]) -> dict:
         "answerable": [q for q in questions if q.answerable],
         "unsupported": [q for q in questions if not q.answerable],
         "semantic": [q for q in questions if q.requires_semantics],
-        "nonsemantic_answerable": [q for q in questions if q.answerable and not q.requires_semantics],
+        "nonsemantic_answerable": [
+            q for q in questions if q.answerable and not q.requires_semantics
+        ],
     }
     results = {}
     for name, members in groups.items():
