@@ -3,6 +3,7 @@
 import json
 import os
 from typing import Literal, Protocol
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -49,6 +50,10 @@ class FakeProvider:
         return self.response.model_dump_json()
 
 
+class ProviderError(RuntimeError):
+    """Safe provider failure description; never exposes credentials or response bodies."""
+
+
 class OpenAIProvider:
     def __init__(self):
         self.key = os.environ.get("OPENAI_API_KEY")
@@ -72,8 +77,24 @@ class OpenAIProvider:
             headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"},
         )
         # Exactly one request. Do not log headers, secrets, or raw HTTP exception bodies.
-        with urlopen(request, timeout=120) as response:
-            return json.load(response)["choices"][0]["message"]["content"]
+        try:
+            with urlopen(request, timeout=120) as response:
+                content = json.load(response)["choices"][0]["message"]["content"]
+        except HTTPError as exc:
+            hints = {
+                401: "check credentials",
+                403: "check access permissions",
+                429: "check API balance and rate limits",
+            }
+            hint = hints.get(exc.code, "check provider availability and request settings")
+            raise ProviderError(f"OpenAI HTTP {exc.code}: {hint}") from None
+        except (TimeoutError, URLError, OSError):
+            raise ProviderError("OpenAI connection failed or timed out; resume later") from None
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise ProviderError("OpenAI returned an unexpected response envelope") from None
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderError("OpenAI returned empty or non-text content")
+        return content
 
 
 def generate(question: str, schema: dict, provider: Provider, semantics: bool = False):
