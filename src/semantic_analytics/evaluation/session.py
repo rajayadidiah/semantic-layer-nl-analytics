@@ -170,7 +170,9 @@ def main() -> None:
                 )
         print(f"Completed {len(records)} records: {args.run_dir / 'results.jsonl'}")
     except KeyboardInterrupt:
-        raise SystemExit("Interrupted; resume the same run directory to reuse saved records") from None
+        raise SystemExit(
+            "Interrupted; resume the same run directory to reuse saved records"
+        ) from None
     except (OSError, ValueError, RuntimeError) as exc:
         raise SystemExit(f"Run stopped: {exc}. Saved checkpoints are retained.") from None
 
