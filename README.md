@@ -267,3 +267,36 @@ read-only execution, offline rescoring, A/B/C/D routing, validator separation, a
 provider protocol, structured reporting, and no automatic retries. A dedicated November 18
 verification run also rebuilt the real TLC database and passed the real-data integration test.
 CI never contacts a live LLM or stores API credentials.
+
+### Local verification (December 2026)
+
+After pulling commit `2720002`, the experiment operator ran `make test`, `make lint`
+and `make analyze-primary` on macOS. All **65 tests passed**, including the real-data
+integration test; Ruff passed, and the paired analysis reproduced the 37/48/37/46
+correctness counts and all reported adjusted p-values. The historical 200-call run
+remains the primary experiment; fresh paid replication is not claimed.
+
+To compare the tracked correctness matrix directly with the original locally saved
+rescored JSONL (no model requests):
+
+```sh
+.venv/bin/python - <<'PY'
+from pathlib import Path
+from semantic_analytics.evaluation.benchmark import load_questions
+from semantic_analytics.evaluation.paired import load_matrix
+
+questions = load_questions()
+archived = load_matrix(Path("results/primary_correctness.csv"), questions)
+original = load_matrix(
+    Path("data/processed/experiment_results_rescored.jsonl"), questions
+)
+assert archived == original
+print("All 200 correctness outcomes match.")
+PY
+```
+
+The source data, database and original model responses remain local; the tracked
+matrix enables independent analysis without API credentials. New paid experiments
+are kept in separate run directories and must not be substituted for the historical
+results without reporting them as separate replications.
+
