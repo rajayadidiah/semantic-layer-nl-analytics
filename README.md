@@ -1,58 +1,29 @@
 # Evaluating Semantic Layers for Reliable Natural-Language Analytics
 
-Northeastern University · CS 5130 master's course project  
-Team: Raja Yadidiah Dakey and Karthik Barma
+Northeastern University | CS 5130 | Fall 2026  
+Raja Yadidiah Dakey and Karthik Barma
 
-LLMs can produce syntactically plausible analytics SQL while choosing the wrong business
-meaning. We study whether explicit semantic definitions and SQL validation improve reliability
-on NYC Taxi and Limousine Commission trip records.
+## Overview
 
-## Fixed research design
+A Text-to-SQL evaluation system that measures whether versioned business definitions
+and static SQL validation improve analytics correctness. Schema-only prompts can produce
+executable SQL that answers the wrong business question, such as averaging total charges
+instead of base fares. Our pipeline ingests official NYC TLC records, builds a canonical
+DuckDB model, injects semantic definitions selectively, and compares query results against
+fixed reference SQL.
 
-| Configuration | Semantic definitions | SQL validator |
-|---|---|---|
-| A | No | No |
-| B | Yes | No |
-| C | No | Yes |
-| D | Yes | Yes |
+- **11,199,059 trips**, 265 taxi zones; Yellow and Green taxis, January to March 2026.
+- **50 benchmark questions** (42 reference SQL queries, 8 unsupported), 4 configurations.
+- **200 live model calls** in the primary experiment; accuracy improves from **74% to 96%**
+  with semantic grounding alone.
+- **65 tests passed locally**, including the real-data integration test; **64 non-integration
+  tests passed in CI**, with Ruff passing.
+- Reproducible ingestion, isolated environment, resumable sessions and offline analysis.
 
-All cells use identical base instructions and can return `UNSUPPORTED`. Semantics are added only
-to B/D. The validator runs once in C/D; there is no LLM repair/retry loop. This is a simple
-Text-to-SQL experiment, with no agents, RAG, vector database, frontend, or web service.
-`configs/experiment.yaml` freezes this design.
+## Results
 
-## Phase 2 status (November 18, 2026)
-
-Phase 1 established the frozen official-source pipeline, canonical DuckDB model, data-quality
-reporting, versioned semantic conventions, provider interface, SQL validator, and A/B/C/D scaffold.
-Phase 2 turns that scaffold into an executable evaluation system and completes the first live
-50-question A/B/C/D run.
-
-Implemented and verified in Phase 2:
-
-- The benchmark is expanded from 12 to **50 questions**: 42 answerable gold-SQL cases and
-  8 intentionally unsupported cases. Questions carry family, difficulty, order-sensitivity, and
-  numeric-tolerance metadata.
-- Generated SQL passes through a shared read-only runtime safety gate, executes against DuckDB,
-  and returns structured execution outcomes without changing the A/B/C/D experimental validator.
-- Result scoring compares generated outputs with gold outputs while handling cosmetic aliases,
-  column reordering, optional row-order sensitivity, floating-point tolerance, nulls, and
-  result-size limits.
-- The A/B/C/D runner records model output, validator status, execution status, correctness,
-  latency, and failure category as structured JSONL.
-- The reporting module aggregates overall, answerable, unsupported, and semantic accuracy,
-  median latency, validator rejections, execution errors, and failure categories.
-- An offline rescorer can re-execute saved generated SQL against the gold queries without making
-  another model API call.
-- CI passes Ruff and **55 non-integration tests**. A dedicated real-data verification run
-  downloaded the seven official Q1 files, rebuilt all **11,199,059** trip rows, executed all
-  **42 answerable gold queries**, intentionally skipped the 8 unsupported questions, and passed
-  the real-data integration test.
-
-### First live 200-run result
-
-The first live experiment ran all 50 questions under A/B/C/D for **200 model calls** using
-`gpt-6-luna` (the operator-confirmed `OPENAI_MODEL` value). After a
+The primary experiment evaluated 50 questions under A/B/C/D for **200 model calls** using
+`gpt-6-luna` (the configured model identifier). After a
 scorer correction described below, the same saved model outputs were re-executed and re-scored
 offline.
 
@@ -71,7 +42,7 @@ SQL structure/schema rather than business meaning.
 
 All four configurations correctly abstained on all eight unsupported questions.
 
-### Paired analysis (December 7)
+### Paired analysis
 
 The original corrected results are preserved in [a question-level correctness matrix](results/primary_correctness.csv)
 with [provenance](results/README.md). The analysis pairs the same 50 questions across configurations
@@ -90,26 +61,75 @@ respectively. Only A→B meets a 0.05 threshold after the four-comparison adjust
 The results are exploratory on a designed benchmark, not proof of generalization or
 repeat-run stability. See [paired analysis and limitations](docs/final_analysis.md).
 
-### Final engineering update (December 7)
+## Quick start
 
-The evaluation runner now supports isolated resumable sessions, atomic per-record checkpoints,
-explicit run metadata and input fingerprints, safe provider-error reporting, and a one-command
-reproduction workflow. Failed requests stop the session; restarting the same run directory
-reuses completed records. No automatic LLM retry, SQL repair, or prompt change was introduced.
-A fresh run must use a separate output directory; the original November artifacts are preserved.
+Python 3.11+ and Make are required. The following commands do not require a dataset or
+API credentials:
 
-### Scoring correction
+```sh
+git clone https://github.com/rajayadidiah/semantic-layer-nl-analytics.git
+cd semantic-layer-nl-analytics
+make install
+make lint
+make test
+make analyze-primary
+```
 
-The first summary from the same 200 saved model outputs reported A/B/C/D accuracy of
-64% / 90% / 64% / 88%. Manual failure review showed that the scorer could treat equivalent result
-sets as different when the model changed both column aliases and SELECT-column order. The scorer
-was corrected to test equivalent column permutations for compact result sets, and regression tests
-were added. The **same saved model outputs** were then re-executed and re-scored locally with
-`make rescore-experiment`; no new model calls were made and the raw model responses were not
-changed. The corrected results above are the primary results for this run.
+The integration test skips when the real database is absent. The paired results are
+recomputed from the tracked correctness matrix, not from a new model run.
 
-See [failure analysis](docs/failure_analysis.md) for the remaining errors and
-[the November progress update](docs/progress_update_nov18.md) for implementation evidence.
+For a new live experiment, securely set `OPENAI_API_KEY` and `OPENAI_MODEL`, then use
+`make reproduce` with a new run directory (see [Reproduce](#reproduce) below).
+
+## Repository structure
+
+| Path | Purpose |
+|---|---|
+| `src/semantic_analytics/ingestion/` | Source retrieval, frozen manifests and integrity checks |
+| `src/semantic_analytics/transforms/` | Schema normalization and quality reporting |
+| `src/semantic_analytics/database/` | Canonical DuckDB tables |
+| `src/semantic_analytics/semantics/` | Load and validate semantic definitions |
+| `src/semantic_analytics/llm/` | Provider interface and structured SQL generation |
+| `src/semantic_analytics/validation/` | Experimental SQLGlot validation |
+| `src/semantic_analytics/evaluation/` | Execution, scoring, sessions, rescoring and reporting |
+| `semantic/` | Versioned entities, metrics, dimensions and relationships |
+| `benchmark/` | Questions, reference SQL and scoring metadata |
+| `configs/` | Experiment configuration |
+| `data/manifest.yaml` | Frozen official data sources |
+| `tests/` | Unit, regression and integration tests |
+| `results/` | Primary correctness matrix and provenance |
+| `docs/` | Architecture, data quality, failure analysis and project history |
+
+## Fixed research design
+
+| Configuration | Semantic definitions | SQL validator |
+|---|---|---|
+| A | No | No |
+| B | Yes | No |
+| C | No | Yes |
+| D | Yes | Yes |
+
+All cells use identical base instructions and can return `UNSUPPORTED`. Semantics are added only
+to B/D. The validator runs once in C/D; there is no LLM repair/retry loop. This is a simple
+Text-to-SQL experiment, with no agents, RAG, vector database, frontend, or web service.
+`configs/experiment.yaml` freezes this design.
+
+## Engineering and reliability
+
+- **Isolation:** `.venv`, pinned dependencies in `requirements.lock`, explicit model and
+  API credentials. No automatic environment-file loading.
+- **Data integrity:** frozen SHA-256 hashes and byte sizes, required columns, unique
+  zone IDs and transactional table replacement.
+- **Safety and separation:** structured response validation, optional SQLGlot checks,
+  and a separate shared read-only execution guard for all four configurations.
+- **Failure handling:** safe provider error messages, request timeouts, malformed-response
+  checks, rejected unsafe SQL and bounded result sizes. No automatic retry or repair
+  is a deliberate experimental control.
+- **Recovery:** exclusive run-directory lock, fingerprints for model/data/code/environment,
+  atomic checkpoints after completed observations, and resume of missing cells only.
+  A request interrupted before checkpointing may be repeated on explicit resume.
+- **Automation:** Make targets coordinate environment setup, data preparation, testing,
+  experiment execution and reporting. Offline analysis needs no API access.
 
 ## Dataset
 
@@ -121,26 +141,15 @@ is used to discover download links for:
 - `taxi_zone_lookup.csv`.
 
 The downloader requires those exact seven basenames on the official page. It never substitutes
-another quarter or an unofficial mirror. After the first successful download it records the
-observed URL, SHA-256, bytes, rows, and Arrow schema for every source and marks the manifest
-`frozen`. Commit that reviewed manifest to freeze the study dataset. Subsequent downloads use its
-URLs and reject changed source bytes. An initial freeze cannot be called reproducible until those
-actual hashes have been recorded. Downloaded data and generated databases are never committed.
+another quarter or an unofficial mirror. The committed frozen manifest records the observed URL, SHA-256, bytes, rows,
+and Arrow schema for every source. Subsequent downloads use those URLs and reject changed
+source bytes. Downloaded data and generated databases are never committed.
 
 ## Reproduce
 
 Use Python 3.11+ from the repository root. Development was tested with Python 3.12.14 on Linux.
 Direct dependency versions are pinned in `pyproject.toml`; `requirements.lock` records all installed
 runtime/test dependency versions. No API credentials are required for data work, rescoring, or tests.
-
-### Reproduce the historical statistical results (no API credentials or dataset download)
-
-```sh
-git clone https://github.com/rajayadidiah/semantic-layer-nl-analytics.git
-cd semantic-layer-nl-analytics
-make install
-make analyze-primary
-```
 
 If you have the original corrected JSONL locally, verify the same comparisons directly:
 
@@ -217,7 +226,7 @@ version control.
 fare/total, out-of-Q1 pickup timestamps, unmatched zones, and zone IDs 264/265. These exclusions
 apply only when a query asks for the convention. No rows are deleted from canonical storage.
 
-`benchmark/questions.jsonl` has **50 reviewed questions**: 42 answerable gold-SQL cases and
+`benchmark/questions.jsonl` has **50 fixed questions**: 42 answerable gold-SQL cases and
 8 deliberately unsupported cases. It includes aggregation, temporal, quality, geographic,
 business-semantic, and unsupported families. Benchmark records also carry difficulty,
 order-sensitivity, and numeric-tolerance metadata. Raw-record questions have no implicit validity
@@ -257,20 +266,17 @@ make lint
 .venv/bin/python -m pytest -q -m integration
 ```
 
-CI installs pinned dependencies and runs Ruff plus non-integration pytest checks on Python 3.11;
-the November suite reported **55 passing tests** and 1 integration test deselected in ordinary CI.
-The December suite adds regression coverage for checkpointing, safe provider failures,
-metadata mismatches, exact statistical calculations, and incomplete/duplicate evidence.
-Tests cover ingestion integrity, canonical transformation, quality counts, semantic definitions,
-the 50-question benchmark, result normalization, alias/column-order tolerance, numeric tolerance,
-read-only execution, offline rescoring, A/B/C/D routing, validator separation, abstention,
-provider protocol, structured reporting, and no automatic retries. A dedicated November 18
-verification run also rebuilt the real TLC database and passed the real-data integration test.
-CI never contacts a live LLM or stores API credentials.
+Current CI passes Ruff and **64 non-integration tests** (one integration test deselected).
+The local macOS run passed **all 65 tests**, including integration. Tests cover ingestion,
+canonical transformation, quality counts, semantic definitions, benchmark execution,
+result normalization, alias/column-order and numeric tolerance, read-only execution,
+offline rescoring, A/B/C/D routing, validator separation, abstention, structured reporting,
+provider failures, checkpointing, resume identity and paired statistics. CI never contacts a
+live LLM or stores API credentials.
 
 ### Local verification (December 2026)
 
-After pulling commit `2720002`, the experiment operator ran `make test`, `make lint`
+After pulling commit `2720002`, we ran `make test`, `make lint`
 and `make analyze-primary` on macOS. All **65 tests passed**, including the real-data
 integration test; Ruff passed, and the paired analysis reproduced the 37/48/37/46
 correctness counts and all reported adjusted p-values. The historical 200-call run
@@ -299,4 +305,24 @@ The source data, database and original model responses remain local; the tracked
 matrix enables independent analysis without API credentials. New paid experiments
 are kept in separate run directories and must not be substituted for the historical
 results without reporting them as separate replications.
+
+
+## Development notes
+
+The November milestones are documented in [the progress update](docs/progress_update_nov18.md).
+The December engineering update introduced resumable sessions and paired analysis without
+changing historical generated SQL. See [final analysis](docs/final_analysis.md) for limitations.
+
+### Scoring correction
+
+The first summary from the same 200 saved model outputs reported A/B/C/D accuracy of
+64% / 90% / 64% / 88%. Manual failure review showed that the scorer could treat equivalent result
+sets as different when the model changed both column aliases and SELECT-column order. The scorer
+was corrected to test equivalent column permutations for compact result sets, and regression tests
+were added. The **same saved model outputs** were then re-executed and re-scored locally with
+`make rescore-experiment`; no new model calls were made and the raw model responses were not
+changed. The corrected results above are the primary results for this run.
+
+See [failure analysis](docs/failure_analysis.md) for the remaining errors and
+[the November progress update](docs/progress_update_nov18.md) for implementation evidence.
 
