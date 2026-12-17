@@ -276,7 +276,7 @@ live LLM or stores API credentials.
 
 ### Local verification (December 2026)
 
-After pulling commit `2720002`, we ran `make test`, `make lint`
+During December local verification, we ran `make test`, `make lint`
 and `make analyze-primary` on macOS. All **65 tests passed**, including the real-data
 integration test; Ruff passed, and the paired analysis reproduced the 37/48/37/46
 correctness counts and all reported adjusted p-values. The historical 200-call run
