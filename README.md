@@ -280,7 +280,13 @@ During December local verification, we ran `make test`, `make lint`
 and `make analyze-primary` on macOS. All **65 tests passed**, including the real-data
 integration test; Ruff passed, and the paired analysis reproduced the 37/48/37/46
 correctness counts and all reported adjusted p-values. The historical 200-call run
-remains the primary experiment; fresh paid replication is not claimed.
+remains the primary experiment; a fresh full paid replication is not claimed.
+
+On December 16, the live session smoke test completed all 20 observations for questions
+q01–q05 across A/B/C/D (`make smoke-llm SMOKE_DIR=data/processed/runs/smoke-dec16`).
+The session recorded all 20 results in its separate run directory. This verifies live
+execution of the new session workflow on a five-question subset; it is not a full
+replication or a replacement for the historical accuracy results.
 
 To compare the tracked correctness matrix directly with the original locally saved
 rescored JSONL (no model requests):
